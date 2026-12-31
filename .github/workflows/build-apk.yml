@@ -4,8 +4,7 @@ name: Build The Box Invasion APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
   build:
@@ -21,52 +20,141 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Android project
-        shell: bash
-        run: |
-          mkdir -p project
-
-          shopt -s nullglob
-          zips=(./*.zip)
-
-          if [ ${#zips[@]} -gt 0 ]; then
-            for zipfile in "${zips[@]}"; do
-              echo "Extracting $zipfile"
-              unzip -q "$zipfile" -d project
-            done
-          fi
-
-          PROJECT_DIR=$(find project . -type f \( -name settings.gradle -o -name settings.gradle.kts \) -printf '%h\n' | head -n 1)
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android Gradle project not found."
-            echo "The ZIP must contain settings.gradle or settings.gradle.kts."
-            exit 1
-          fi
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Found project: $PROJECT_DIR"
-
-      - name: Install Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Prepare website files
         shell: bash
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug
-          else
-            gradle assembleDebug
+          mkdir website
+
+          unzip -q "Box-invasion-app (2).zip" -d website
+
+          INDEX=$(find website -type f -name index.html -print -quit)
+
+          if [ -z "$INDEX" ]; then
+            echo "ERROR: index.html not found"
+            exit 1
           fi
+
+          WEB_ROOT=$(dirname "$INDEX")
+
+          mkdir -p app/src/main/assets/www
+          cp -R "$WEB_ROOT"/. app/src/main/assets/www/
+
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/boxinvasion/game
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "TheBoxInvasion"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.boxinvasion.game'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.boxinvasion.game'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 2
+                  versionName '2.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:label="The Box Invasion"
+                  android:usesCleartextTraffic="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="landscape">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/boxinvasion/game/MainActivity.java <<'EOF'
+          package com.boxinvasion.game;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import android.webkit.WebSettings;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  WebView web = new WebView(this);
+                  WebSettings settings = web.getSettings();
+
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setDatabaseEnabled(true);
+
+                  web.setWebViewClient(new WebViewClient());
+                  setContentView(web);
+
+                  web.loadUrl("file:///android_asset/www/index.html");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  WebView web = (WebView) findViewById(android.R.id.content).getRootView();
+                  super.onBackPressed();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: The-Box-Invasion-APK
-          path: '**/app/build/outputs/apk/debug/*.apk'
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
