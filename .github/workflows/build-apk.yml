@@ -23,12 +23,12 @@ jobs:
       - name: Prepare website files
         run: |
           mkdir extracted
-          unzip -q "Box-invasion-app (2).zip" -d extracted
+          unzip -q "box-invasion-app.zip" -d extracted
 
           INDEX=$(find extracted -name index.html -type f | head -n 1)
 
           if [ -z "$INDEX" ]; then
-            echo "ERROR: index.html not found"
+            echo "ERROR: index.html not found in ZIP"
             exit 1
           fi
 
